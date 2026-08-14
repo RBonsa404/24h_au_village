@@ -1,0 +1,425 @@
+// Schéma de données — 24H AU VILLAGE
+// Documentation : docs/DATABASE.md | Visualisation : database/schema.dbml
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "mysql"
+}
+
+// ─── Enums ───────────────────────────────────────────────────────────────────
+
+enum AdminRole {
+  SUPER_ADMIN
+  FINANCE
+  COMMUNICATION
+  ACCESS_CONTROL
+}
+
+enum OrderStatus {
+  DRAFT
+  PENDING_PAYMENT
+  PAID
+  CANCELLED
+  REFUNDED
+}
+
+enum PaymentStatus {
+  INITIATED
+  SUCCESS
+  FAILED
+}
+
+enum TicketStatus {
+  VALID
+  USED
+  CANCELLED
+}
+
+enum ProductCategory {
+  MERCHANDISE
+  STAND
+}
+
+enum ItemType {
+  TICKET
+  PRODUCT
+}
+
+enum DeliveryStatus {
+  NOT_APPLICABLE
+  PENDING
+  DELIVERED
+}
+
+enum PaymentMethod {
+  MOBILE_MONEY
+  CARD
+}
+
+// ─── Auth admin (NextAuth) ───────────────────────────────────────────────────
+
+model User {
+  id              String    @id @default(cuid())
+  name            String
+  email           String    @unique
+  emailVerified   DateTime?
+  passwordHash    String
+  role            AdminRole @default(FINANCE)
+  twoFactorSecret String?
+  twoFactorEnabled Boolean  @default(false)
+  isActive        Boolean   @default(true)
+  lastLoginAt     DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  accounts     Account[]
+  sessions     Session[]
+  auditLogs    AuditLog[]
+  announcements Announcement[]
+  programItems ProgramItem[]
+  banners      Banner[]
+  expenses     Expense[]
+  scannedTickets Ticket[] @relation("ScannedBy")
+
+  @@map("users")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+// ─── Catalogue ───────────────────────────────────────────────────────────────
+
+model TicketType {
+  id           String    @id @default(cuid())
+  name         String
+  slug         String    @unique
+  description  String?   @db.Text
+  price        Int
+  quota        Int?
+  soldCount    Int       @default(0)
+  saleStartsAt DateTime?
+  saleEndsAt   DateTime?
+  isActive     Boolean   @default(true)
+  sortOrder    Int       @default(0)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  orderItems OrderItem[]
+
+  @@index([isActive, sortOrder])
+  @@map("ticket_types")
+}
+
+model Product {
+  id          String          @id @default(cuid())
+  category    ProductCategory
+  name        String
+  slug        String          @unique
+  description String?         @db.Text
+  price       Int
+  stock       Int             @default(0)
+  imagePath   String?
+  metadata    Json?
+  isActive    Boolean         @default(true)
+  sortOrder   Int             @default(0)
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  orderItems OrderItem[]
+
+  @@index([category, isActive])
+  @@map("products")
+}
+
+model DeliveryZone {
+  id        String   @id @default(cuid())
+  name      String
+  fee       Int
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  orders Order[]
+
+  @@map("delivery_zones")
+}
+
+// ─── Ventes ──────────────────────────────────────────────────────────────────
+
+model Order {
+  id                    String         @id @default(cuid())
+  orderNumber           String         @unique
+  firstName             String
+  lastName              String
+  phone                 String
+  residenceZone         String
+  email                 String?
+  wantsDelivery         Boolean        @default(false)
+  deliveryZoneId        String?
+  deliveryFeeIndicative Int            @default(0)
+  subtotalAmount        Int
+  totalPaidOnline       Int
+  status                OrderStatus    @default(DRAFT)
+  deliveryStatus        DeliveryStatus @default(NOT_APPLICABLE)
+  idempotencyKey        String?        @unique
+  paidAt                DateTime?
+  expiresAt             DateTime?
+  createdAt             DateTime       @default(now())
+  updatedAt             DateTime       @updatedAt
+
+  deliveryZone DeliveryZone? @relation(fields: [deliveryZoneId], references: [id])
+  items        OrderItem[]
+  transactions Transaction[]
+  receipt      Receipt?
+
+  @@index([status, paidAt])
+  @@index([phone])
+  @@index([orderNumber])
+  @@map("orders")
+}
+
+model OrderItem {
+  id           String   @id @default(cuid())
+  orderId      String
+  itemType     ItemType
+  ticketTypeId String?
+  productId    String?
+  label        String
+  quantity     Int
+  unitPrice    Int
+  lineTotal    Int
+
+  order      Order       @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  ticketType TicketType? @relation(fields: [ticketTypeId], references: [id])
+  product    Product?    @relation(fields: [productId], references: [id])
+  tickets    Ticket[]
+
+  @@map("order_items")
+}
+
+model Transaction {
+  id          String        @id @default(cuid())
+  orderId     String
+  provider    String
+  providerRef String?
+  method      PaymentMethod?
+  status      PaymentStatus @default(INITIATED)
+  amount      Int
+  metadata    Json?
+  completedAt DateTime?
+  createdAt   DateTime      @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, status])
+  @@map("transactions")
+}
+
+model Receipt {
+  id            String   @id @default(cuid())
+  orderId       String   @unique
+  receiptNumber String   @unique
+  pdfPath       String?
+  createdAt     DateTime @default(now())
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@map("receipts")
+}
+
+model Ticket {
+  id               String       @id @default(cuid())
+  orderItemId      String
+  ticketCode       String       @unique
+  verificationHash String
+  holderName       String
+  ticketTypeName   String
+  status           TicketStatus @default(VALID)
+  pdfPath          String?
+  usedAt           DateTime?
+  scannedById      String?
+  createdAt        DateTime     @default(now())
+
+  orderItem OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  scannedBy User?     @relation("ScannedBy", fields: [scannedById], references: [id])
+
+  @@index([ticketCode])
+  @@index([verificationHash])
+  @@index([status])
+  @@map("tickets")
+}
+
+// ─── CMS & communication ─────────────────────────────────────────────────────
+
+model CmsPage {
+  id              String   @id @default(cuid())
+  slug            String   @unique
+  title           String
+  metaDescription String?
+  isPublished     Boolean  @default(false)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  blocks CmsBlock[]
+
+  @@map("cms_pages")
+}
+
+model CmsBlock {
+  id        String   @id @default(cuid())
+  pageId    String
+  key       String
+  title     String?
+  content   String   @db.LongText
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  page CmsPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
+
+  @@unique([pageId, key])
+  @@map("cms_blocks")
+}
+
+model Announcement {
+  id          String    @id @default(cuid())
+  title       String
+  excerpt     String?   @db.Text
+  content     String    @db.LongText
+  imagePath   String?
+  isPublished Boolean   @default(false)
+  publishedAt DateTime?
+  authorId    String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  author User? @relation(fields: [authorId], references: [id])
+
+  @@index([isPublished, publishedAt])
+  @@map("announcements")
+}
+
+model ProgramItem {
+  id          String   @id @default(cuid())
+  dayLabel    String
+  startTime   String
+  endTime     String?
+  title       String
+  location    String?
+  description String?  @db.Text
+  sortOrder   Int      @default(0)
+  isPublished Boolean  @default(true)
+  authorId    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  author User? @relation(fields: [authorId], references: [id])
+
+  @@index([sortOrder])
+  @@map("program_items")
+}
+
+model Banner {
+  id        String   @id @default(cuid())
+  title     String
+  subtitle  String?
+  imagePath String?
+  linkUrl   String?
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  authorId  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  author User? @relation(fields: [authorId], references: [id])
+
+  @@map("banners")
+}
+
+model SiteSetting {
+  id        String   @id @default(cuid())
+  key       String   @unique
+  value     String   @db.Text
+  updatedAt DateTime @updatedAt
+
+  @@map("site_settings")
+}
+
+// ─── Comptabilité & audit ──────────────────────────────────────────────────────
+
+model Expense {
+  id          String   @id @default(cuid())
+  label       String
+  amount      Int
+  category    String?
+  expenseDate DateTime
+  notes       String?  @db.Text
+  recordedById String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  recordedBy User? @relation(fields: [recordedById], references: [id])
+
+  @@index([expenseDate])
+  @@map("expenses")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  entity    String
+  entityId  String?
+  oldValues Json?
+  newValues Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id])
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}

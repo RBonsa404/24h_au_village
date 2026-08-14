@@ -1,0 +1,118 @@
+// 24H AU VILLAGE — Schéma DBML
+// Visualiser sur https://dbdiagram.io
+
+Project 24h_au_village {
+  database_type: "MySQL"
+}
+
+Enum admin_role {
+  SUPER_ADMIN
+  FINANCE
+  COMMUNICATION
+  ACCESS_CONTROL
+}
+
+Enum order_status {
+  DRAFT
+  PENDING_PAYMENT
+  PAID
+  CANCELLED
+  REFUNDED
+}
+
+Enum ticket_status {
+  VALID
+  USED
+  CANCELLED
+}
+
+Table users {
+  id varchar [pk]
+  email varchar [unique]
+  role admin_role
+  password_hash varchar
+  two_factor_enabled boolean
+}
+
+Table ticket_types {
+  id varchar [pk]
+  name varchar
+  slug varchar [unique]
+  price int
+  quota int
+  sold_count int
+  is_active boolean
+}
+
+Table products {
+  id varchar [pk]
+  category varchar
+  name varchar
+  slug varchar [unique]
+  price int
+  stock int
+  is_active boolean
+}
+
+Table delivery_zones {
+  id varchar [pk]
+  name varchar
+  fee int
+  is_active boolean
+}
+
+Table orders {
+  id varchar [pk]
+  order_number varchar [unique]
+  first_name varchar
+  last_name varchar
+  phone varchar
+  residence_zone varchar
+  wants_delivery boolean
+  delivery_fee_indicative int
+  subtotal_amount int
+  total_paid_online int
+  status order_status
+  paid_at datetime
+}
+
+Table order_items {
+  id varchar [pk]
+  order_id varchar [ref: > orders.id]
+  item_type varchar
+  quantity int
+  unit_price int
+  line_total int
+}
+
+Table transactions {
+  id varchar [pk]
+  order_id varchar [ref: > orders.id]
+  provider varchar
+  status varchar
+  amount int
+}
+
+Table tickets {
+  id varchar [pk]
+  order_item_id varchar [ref: > order_items.id]
+  ticket_code varchar [unique]
+  verification_hash varchar
+  status ticket_status
+  used_at datetime
+}
+
+Table receipts {
+  id varchar [pk]
+  order_id varchar [unique, ref: - orders.id]
+  receipt_number varchar [unique]
+  pdf_path varchar
+}
+
+Table audit_logs {
+  id varchar [pk]
+  user_id varchar [ref: > users.id]
+  action varchar
+  entity varchar
+  created_at datetime
+}
